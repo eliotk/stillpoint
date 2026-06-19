@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stillpoint</title>
+<style>
+  :root {
+    --bg-top: #0e1216;
+    --bg-bottom: #1a2129;
+    --ink: #e8ede9;
+    --muted: #7e8b86;
+    --glow: #b8d8c8;
+    --accent: #d9c7a3;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, sans-serif;
+    background: radial-gradient(ellipse at 50% 30%, var(--bg-bottom), var(--bg-top) 75%);
+    color: var(--ink);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100%;
+    text-align: center;
+    padding: 2rem;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1 {
+    font-weight: 300;
+    font-size: 1.6rem;
+    letter-spacing: 0.35em;
+    text-transform: uppercase;
+    color: var(--ink);
+    opacity: 0.85;
+    margin-bottom: 0.6rem;
+  }
+
+  .subtitle {
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: 300;
+    letter-spacing: 0.08em;
+    max-width: 22rem;
+    line-height: 1.6;
+    margin-bottom: 3.2rem;
+  }
+
+  /* The bell button */
+  .bell-wrap {
+    position: relative;
+    width: 220px;
+    height: 220px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Expanding sound rings */
+  .ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 1px solid var(--glow);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  body.ringing .ring.r1 { animation: ripple 4s ease-out infinite; }
+  body.ringing .ring.r2 { animation: ripple 4s ease-out infinite 1.3s; }
+  body.ringing .ring.r3 { animation: ripple 4s ease-out infinite 2.6s; }
+
+  @keyframes ripple {
+    0%   { transform: scale(0.85); opacity: 0.5; }
+    100% { transform: scale(1.8); opacity: 0; }
+  }
+
+  .bell {
+    position: relative;
+    width: 180px;
+    height: 180px;
+    border-radius: 50%;
+    border: none;
+    cursor: pointer;
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 300;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    background: radial-gradient(circle at 50% 38%, #2c3942, #18222a 70%);
+    box-shadow:
+      inset 0 1px 1px rgba(255,255,255,0.08),
+      0 0 0 1px rgba(184,216,200,0.12),
+      0 0 40px rgba(184,216,200,0.06);
+    transition: transform 0.4s ease, box-shadow 0.6s ease;
+    outline: none;
+  }
+
+  .bell:hover {
+    transform: scale(1.02);
+    box-shadow:
+      inset 0 1px 1px rgba(255,255,255,0.1),
+      0 0 0 1px rgba(184,216,200,0.25),
+      0 0 60px rgba(184,216,200,0.12);
+  }
+
+  .bell:active { transform: scale(0.98); }
+
+  body.ringing .bell {
+    box-shadow:
+      inset 0 1px 1px rgba(255,255,255,0.12),
+      0 0 0 1px rgba(184,216,200,0.4),
+      0 0 80px rgba(184,216,200,0.22);
+    animation: breathe 5s ease-in-out infinite;
+  }
+
+  @keyframes breathe {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.04); }
+  }
+
+  .status {
+    margin-top: 3rem;
+    min-height: 2.4rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+    font-weight: 300;
+    letter-spacing: 0.05em;
+    line-height: 1.6;
+    transition: opacity 0.6s ease;
+  }
+
+  .status .accent { color: var(--accent); }
+  .status strong { color: var(--ink); font-weight: 400; }
+
+  .hint {
+    position: fixed;
+    bottom: 1.4rem;
+    left: 0;
+    right: 0;
+    color: var(--muted);
+    opacity: 0.45;
+    font-size: 0.72rem;
+    letter-spacing: 0.12em;
+    font-weight: 300;
+  }
+</style>
+</head>
+<body>
+  <h1>Stillpoint</h1>
+  <p class="subtitle">
+    Strike the bell, then listen. When the last trace of sound has truly
+    faded into silence, strike it again. There is no clock — only your
+    attention.
+  </p>
+
+  <div class="bell-wrap">
+    <div class="ring r1"></div>
+    <div class="ring r2"></div>
+    <div class="ring r3"></div>
+    <button class="bell" id="bell">Strike</button>
+  </div>
+
+  <div class="status" id="status">Tap the bell to begin.</div>
+
+  <div class="hint">find the moment sound becomes silence</div>
+
+<script>
+(function () {
+  const bell = document.getElementById('bell');
+  const statusEl = document.getElementById('status');
+
+  let audioCtx = null;
+  // States: 'idle' (waiting to strike) | 'ringing' (sound is playing/fading)
+  let state = 'idle';
+
+  // Bookkeeping for the current strike
+  let strikeStartTime = 0;     // audioCtx.currentTime when struck
+  let ringDuration = 0;        // how long, in seconds, the bell is actually audible
+  let silenceTime = 0;         // wall-clock ms when the bell goes fully silent
+  let masterGain = null;       // so we can hard-stop on the next strike
+
+  function ensureContext() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  // A meditation bell / rin gong is built from inharmonic partials,
+  // each fading at its own rate. We synthesize that and apply one long
+  // exponential decay so the sound "slowly dissipates" into nothing.
+  function strikeBell() {
+    const t0 = audioCtx.currentTime;
+
+    // Random fundamental within a calm, resonant range.
+    const fundamental = 210 + Math.random() * 90; // ~210–300 Hz
+
+    // Random overall ring length — this is the part the listener must judge.
+    ringDuration = 6 + Math.random() * 12; // 6–18 seconds of audible tail
+
+    masterGain = audioCtx.createGain();
+    masterGain.gain.setValueAtTime(1, t0);
+    masterGain.connect(audioCtx.destination);
+
+    // A touch of stereo / spatial softness via a lowpass to round the edges.
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(4200, t0);
+    filter.Q.value = 0.4;
+    filter.connect(masterGain);
+
+    // Inharmonic partial ratios typical of struck metal bells.
+    const partials = [
+      { ratio: 1.00, gain: 1.00, decay: 1.00 },
+      { ratio: 2.00, gain: 0.60, decay: 0.85 },
+      { ratio: 2.76, gain: 0.45, decay: 0.70 },
+      { ratio: 5.40, gain: 0.30, decay: 0.50 },
+      { ratio: 8.93, gain: 0.18, decay: 0.34 },
+    ];
+
+    partials.forEach(function (p, i) {
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      // slight detune per partial for shimmer
+      osc.frequency.setValueAtTime(fundamental * p.ratio * (1 + (Math.random() - 0.5) * 0.004), t0);
+
+      const g = audioCtx.createGain();
+      // Fast strike attack, then long exponential decay scaled by ring length.
+      const peak = p.gain * 0.22;
+      const tail = ringDuration * p.decay;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(peak, t0 + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + tail);
+
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(t0);
+      osc.stop(t0 + tail + 0.2);
+    });
+
+    // Subtle strike transient (the "mallet" contact) — very short noise burst.
+    const noiseLen = 0.04;
+    const buffer = audioCtx.createBuffer(1, audioCtx.sampleRate * noiseLen, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    }
+    const noise = audioCtx.createBufferSource();
+    noise.buffer = buffer;
+    const ng = audioCtx.createGain();
+    ng.gain.setValueAtTime(0.05, t0);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t0 + noiseLen);
+    const nf = audioCtx.createBiquadFilter();
+    nf.type = 'bandpass';
+    nf.frequency.value = fundamental * 4;
+    noise.connect(nf); nf.connect(ng); ng.connect(masterGain);
+    noise.start(t0);
+    noise.stop(t0 + noiseLen);
+
+    strikeStartTime = t0;
+    silenceTime = performance.now() + ringDuration * 1000;
+  }
+
+  function stopBell() {
+    // Hard-mute anything still ringing if the user strikes early.
+    if (masterGain) {
+      const now = audioCtx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setValueAtTime(masterGain.gain.value, now);
+      masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+    }
+  }
+
+  function formatSeconds(s) {
+    return s.toFixed(1) + 's';
+  }
+
+  function onStrike() {
+    ensureContext();
+
+    if (state === 'idle') {
+      // Begin a new ring.
+      strikeBell();
+      state = 'ringing';
+      document.body.classList.add('ringing');
+      statusEl.innerHTML = 'Listen. Strike again when the sound has fully faded.';
+      return;
+    }
+
+    if (state === 'ringing') {
+      // The listener believes the bell has gone silent.
+      const elapsedMs = performance.now() - (silenceTime - ringDuration * 1000);
+      const guessedAt = elapsedMs / 1000;               // when they clicked, seconds since strike
+      const diff = guessedAt - ringDuration;            // + = waited too long, - = too early
+
+      stopBell();
+      state = 'idle';
+      document.body.classList.remove('ringing');
+
+      const absDiff = Math.abs(diff);
+      let quality;
+      if (absDiff < 0.6) quality = 'Stillness. You met the silence exactly.';
+      else if (absDiff < 1.5) quality = 'Close. Your attention was steady.';
+      else if (diff < 0) quality = 'A little early — the bell was still breathing.';
+      else quality = 'A little late — the silence had already arrived.';
+
+      statusEl.innerHTML =
+        '<strong>' + quality + '</strong><br>' +
+        '<span class="accent">The bell rang for ' + formatSeconds(ringDuration) +
+        '. You waited ' + formatSeconds(guessedAt) + '.</span><br>' +
+        'Tap to strike again.';
+    }
+  }
+
+  bell.addEventListener('click', onStrike);
+
+  // Allow spacebar as a calm alternative.
+  document.addEventListener('keydown', function (e) {
+    if (e.code === 'Space') { e.preventDefault(); onStrike(); }
+  });
+})();
+</script>
+</body>
+</html>
